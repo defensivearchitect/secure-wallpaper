@@ -35,10 +35,11 @@ Derin mavi, premium bir kontrol paneli — İngilizce, aynı güvenlik felsefesi
 sıfır 3. parti bağımlılık, sertleştirilmiş). Merkezinde bir **duvar kağıdı kütüphanesi** var:
 - **+ Add wallpaper** — bir video ekle; sandbox'ta temizlenip yerel `library/` klasörüne kopyalanır.
 - **Önizleme ızgarası** — her duvar kağıdı bir karo olarak görünür; **üstüne gelince kısa bir hareketli
-  önizleme oynar**, tıklayınca o duvar kağıdı uygulanır. Önizlemeler **temizlenmiş kopyadan bir kez
-  çıkarılan kayıpsız PNG karelerdir**: ızgara hiçbir güvenilmeyen dosyayı video-decoder'la çözmez ve
-  klasöre atılan aynı isimli sahte bir dosya önizlemeyi değiştiremez. Yalnız üstüne gelinen karo oynar;
-  pencere küçültülünce veya tepsiye düşünce önizlemeler tamamen durur (boşta ~%0 tüketim).
+  önizleme oynar**, tıklayınca o duvar kağıdı uygulanır. Önizlemeler **kayıpsız PNG karelerdir**: kareler
+  bir kez çıkarılırken video, **oynatmayla aynı ağsız AppContainer içinde** çözülür; ızgara ise yalnızca
+  PNG çizer (gösterimde decoder yok). Yani hiçbir video sandbox dışında çözülmez ve klasöre atılan aynı
+  isimli sahte bir dosya önizlemeyi değiştiremez. Yalnız üstüne gelinen karo oynar; pencere küçültülünce
+  veya tepsiye düşünce önizlemeler tamamen durur (boşta ~%0 tüketim).
 - **Monitor** (All / Primary / belirli ekran), **Cover / Contain**, **Loop**, **Save power** (kaplanınca duraklat)
 - **On close (X):** **Minimize to tray** (tepsiye küçült, duvar kağıdı sürer) ya da **Quit on close** (her şeyi kapat)
 - **START / STOP** ve canlı durum (RUNNING / STOPPED)

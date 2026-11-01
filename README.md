@@ -32,11 +32,12 @@ sandbox**. Full design notes: [THREAT_MODEL.md](THREAT_MODEL.md) (Turkish) · se
 
 Add a video once; it is sanitized (in the AppContainer sandbox) and copied into a local
 `library/`. The panel shows each wallpaper as a tile — **hover a tile to play a short animated
-preview**, click it to apply that wallpaper. The previews are **lossless PNG frames extracted
-once from the sanitized copy**: the gallery never runs a video decoder on an untrusted file,
-and dropping a look-alike file into some folder can't change what is shown or played. Only the
-hovered tile animates, and previews stop entirely when the window is minimized or in the tray
-(zero idle cost).
+preview**, click it to apply that wallpaper. The previews are **lossless PNG frames**: the
+one-time extraction decodes the video **inside the same no-network AppContainer as playback**,
+and the gallery then renders only those PNGs (no decoder at display time). So no video is ever
+decoded outside the sandbox, and dropping a look-alike file into some folder can't change what
+is shown or played. Only the hovered tile animates, and previews stop entirely when the window
+is minimized or in the tray (zero idle cost).
 
 ## Build
 
@@ -80,9 +81,10 @@ media-guard.exe --clean  "in" "out"       # write a sanitized copy
 - **Content-Disarm-and-Reconstruction** sanitization: images are re-encoded pixel-only to a
   clean PNG; videos are remuxed video-only (no re-encode → no quality loss). Malformed inputs
   are bounds-checked and rejected cleanly (no crash).
-- **Safe previews.** Library previews are lossless PNG frames generated once from the
-  *sanitized* copy. The preview path uses no video decoder and is decoupled from the source
-  file, so a swapped look-alike can neither be previewed nor played.
+- **Safe previews.** Library previews are lossless PNG frames. The one-time extraction decodes
+  the video inside the **same no-network AppContainer** as playback (read-only on the source,
+  write only to the output folder); the gallery then renders only PNGs, so no video is ever
+  decoded outside the sandbox and a swapped look-alike can neither be previewed nor played.
 - **Auditable:** single, dependency-free source files; one shared `mp4_remux.h`.
 
 See [SECURITY.md](SECURITY.md) for the honest limitations.
