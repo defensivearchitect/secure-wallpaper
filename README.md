@@ -24,9 +24,19 @@ sandbox**. Full design notes: [THREAT_MODEL.md](THREAT_MODEL.md) (Turkish) · se
 | Component | What it does |
 |---|---|
 | **Engine** (`secure-wallpaper-v2.exe`) | Plays a video as the desktop wallpaper. Broker + **AppContainer decoder** (no network), auto-pause when covered, multi-monitor. |
-| **Control panel** (`secure-wallpaper-ui.exe`) | Blue-themed GUI: pick/sanitize video, monitor/fit/loop settings, START/STOP, live status. Opening it starts the wallpaper; closing it stops everything (no persistence). |
+| **Control panel** (`secure-wallpaper-ui.exe`) | Deep-blue GUI with a **wallpaper library**: import a video (it's sanitized into the library), then **click an animated preview to apply it**. Monitor/fit/loop and close-behaviour (minimize-to-tray or quit) settings, live status. Opening it starts the wallpaper; closing it stops everything (no persistence). |
 | **Media Guard** (`media-guard.exe`) | Inspect & sanitize any downloaded video/image. Drag-drop → CLEAN / REVIEW / SUSPICIOUS + one-click clean copy. All untrusted parsing runs in an **AppContainer sandbox**. |
 | `secure-wallpaper.exe` | v1: a simpler single-process engine (kept as a fallback). |
+
+### Wallpaper library & safe previews
+
+Add a video once; it is sanitized (in the AppContainer sandbox) and copied into a local
+`library/`. The panel shows each wallpaper as a tile — **hover a tile to play a short animated
+preview**, click it to apply that wallpaper. The previews are **lossless PNG frames extracted
+once from the sanitized copy**: the gallery never runs a video decoder on an untrusted file,
+and dropping a look-alike file into some folder can't change what is shown or played. Only the
+hovered tile animates, and previews stop entirely when the window is minimized or in the tray
+(zero idle cost).
 
 ## Build
 
@@ -43,8 +53,10 @@ All binaries are built with exploit-mitigation flags (CFG, DEP, high-entropy ASL
 ## Use
 
 1. Copy `config.example.ini` → `config.ini` and set your `video =` path.
-2. Double-click **`secure-wallpaper-ui.exe`** (or `BASLAT.bat`) → the panel opens and the
-   wallpaper starts. Press **Win+D** to see the desktop. Close the panel to stop everything.
+2. Double-click **`secure-wallpaper-ui.exe`** (or `BASLAT.bat`). Click **“+ Add wallpaper”**,
+   pick a video (it is sanitized into the library), then **click its preview** to set it as the
+   wallpaper. Opening the panel starts the wallpaper; closing it stops everything. Choose whether
+   **X** minimizes to the tray or quits under *On close (X)*. Press **Win+D** to see the desktop.
 3. To inspect/clean a downloaded file: run **`media-guard.exe`**, drag the file in.
 
 CLI:
@@ -68,6 +80,9 @@ media-guard.exe --clean  "in" "out"       # write a sanitized copy
 - **Content-Disarm-and-Reconstruction** sanitization: images are re-encoded pixel-only to a
   clean PNG; videos are remuxed video-only (no re-encode → no quality loss). Malformed inputs
   are bounds-checked and rejected cleanly (no crash).
+- **Safe previews.** Library previews are lossless PNG frames generated once from the
+  *sanitized* copy. The preview path uses no video decoder and is decoupled from the source
+  file, so a swapped look-alike can neither be previewed nor played.
 - **Auditable:** single, dependency-free source files; one shared `mp4_remux.h`.
 
 See [SECURITY.md](SECURITY.md) for the honest limitations.

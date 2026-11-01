@@ -31,10 +31,16 @@ gerekmez). "Üst düzey nihai form" budur. v1 basit bir yedek olarak kalır.
 
 ### Kontrol paneli (secure-wallpaper-ui.exe)
 
-Mavi temalı, sade bir kontrol paneli — İngilizce, aynı güvenlik felsefesi (native Win32 + GDI+,
-sıfır 3. parti bağımlılık, sertleştirilmiş). Yapabildiklerin:
-- **Choose video** / **Sanitize & use** — video seç; Sanitize seçersen önce temizleyip öyle kullanır
+Derin mavi, premium bir kontrol paneli — İngilizce, aynı güvenlik felsefesi (native Win32 + GDI+,
+sıfır 3. parti bağımlılık, sertleştirilmiş). Merkezinde bir **duvar kağıdı kütüphanesi** var:
+- **+ Add wallpaper** — bir video ekle; sandbox'ta temizlenip yerel `library/` klasörüne kopyalanır.
+- **Önizleme ızgarası** — her duvar kağıdı bir karo olarak görünür; **üstüne gelince kısa bir hareketli
+  önizleme oynar**, tıklayınca o duvar kağıdı uygulanır. Önizlemeler **temizlenmiş kopyadan bir kez
+  çıkarılan kayıpsız PNG karelerdir**: ızgara hiçbir güvenilmeyen dosyayı video-decoder'la çözmez ve
+  klasöre atılan aynı isimli sahte bir dosya önizlemeyi değiştiremez. Yalnız üstüne gelinen karo oynar;
+  pencere küçültülünce veya tepsiye düşünce önizlemeler tamamen durur (boşta ~%0 tüketim).
 - **Monitor** (All / Primary / belirli ekran), **Cover / Contain**, **Loop**, **Save power** (kaplanınca duraklat)
+- **On close (X):** **Minimize to tray** (tepsiye küçült, duvar kağıdı sürer) ya da **Quit on close** (her şeyi kapat)
 - **START / STOP** ve canlı durum (RUNNING / STOPPED)
 - Paneli açmak duvar kağıdını başlatır, kapatmak durdurur. Otomatik başlatma (boot) yoktur.
 
@@ -49,7 +55,7 @@ powershell -ExecutionPolicy Bypass -File .\build_ui.ps1   # kontrol paneli
 İnternetten / AI ile ürettiğin videolara güvenmiyorsan, oynatmadan önce temizle. Temizleyici
 artık **native C++'a gömülü** — Python gerekmez, hiçbir bağımlılık yok:
 
-- **Panelde:** "Sanitize & use" düğmesi → videoyu seç, otomatik temizlenip kullanılır.
+- **Panelde:** "+ Add wallpaper" düğmesi → videoyu seç, otomatik temizlenip kütüphaneye eklenir.
 - **TEMIZLE.bat:** bir videoyu üzerine sürükle-bırak.
 - **Komut satırı:** `secure-wallpaper-ui.exe --sanitize "girdi.mov" "cikti.mp4"`
 
