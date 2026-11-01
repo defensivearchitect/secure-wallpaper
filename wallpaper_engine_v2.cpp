@@ -615,18 +615,20 @@ struct Spawned {
 // A stable moniker so the container SID (and any file ACE) is deterministic and
 // easy to audit/clean up.
 static const wchar_t* kContainerMoniker = L"SecureWallpaper.Decoder.v2";
+// A separate moniker for the preview extractor so it never collides with a
+// decoder AppContainer that may be running (playing) at the same time.
+static const wchar_t* kThumbsMoniker    = L"SecureWallpaper.Thumbs.v2";
 
-// Create (or, if it already exists, derive) the AppContainer SID. No admin needed.
-static PSID MakeContainerSid() {
+// Create (or, if it already exists, derive) an AppContainer SID. No admin needed.
+static PSID MakeContainerSid(const wchar_t* moniker, const wchar_t* disp, const wchar_t* desc) {
     // Start from a clean slate: remove any profile left by a previous (possibly
     // crashed) run, then create a fresh one. The SID is derived from the moniker
     // so it is identical every time regardless. Nothing is left behind between runs.
-    DeleteAppContainerProfile(kContainerMoniker);
+    DeleteAppContainerProfile(moniker);
     PSID sid = nullptr;
-    HRESULT hr = CreateAppContainerProfile(kContainerMoniker, L"Secure Wallpaper Decoder",
-                                           L"Sandboxed video decoder (no capabilities)", nullptr, 0, &sid);
+    HRESULT hr = CreateAppContainerProfile(moniker, disp, desc, nullptr, 0, &sid);
     if (hr == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)) {
-        if (FAILED(DeriveAppContainerSidFromAppContainerName(kContainerMoniker, &sid))) sid = nullptr;
+        if (FAILED(DeriveAppContainerSidFromAppContainerName(moniker, &sid))) sid = nullptr;
     } else if (FAILED(hr)) {
         Log(L"CreateAppContainerProfile -> %s", HrStr(hr).c_str()); sid = nullptr;
     }
@@ -709,6 +711,49 @@ static void RevokeContainerReadOnFile(const std::wstring& path, PSID sid) {
     if (sd) LocalFree(sd);
 }
 
+// Grant the container create+write on exactly one directory (the preview output
+// folder), with inheritance so the PNG files it creates there are writable too.
+static bool GrantContainerWriteOnDir(const std::wstring& dir, PSID sid) {
+    PACL oldDacl = nullptr; PSECURITY_DESCRIPTOR sd = nullptr;
+    if (GetNamedSecurityInfoW(dir.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
+                              nullptr, nullptr, &oldDacl, nullptr, &sd) != ERROR_SUCCESS)
+        return false;
+    EXPLICIT_ACCESSW ea{};
+    ea.grfAccessPermissions = GENERIC_READ | GENERIC_WRITE;
+    ea.grfAccessMode = GRANT_ACCESS;
+    ea.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+    ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+    ea.Trustee.TrusteeType = TRUSTEE_IS_UNKNOWN;
+    ea.Trustee.ptstrName = (LPWSTR)sid;
+    PACL newDacl = nullptr;
+    bool ok = (SetEntriesInAclW(1, &ea, oldDacl, &newDacl) == ERROR_SUCCESS) &&
+              (SetNamedSecurityInfoW((LPWSTR)dir.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
+                                     nullptr, nullptr, newDacl, nullptr) == ERROR_SUCCESS);
+    if (newDacl) LocalFree(newDacl);
+    if (sd) LocalFree(sd);
+    return ok;
+}
+static void RevokeContainerWriteOnDir(const std::wstring& dir, PSID sid) {
+    if (dir.empty() || !sid) return;
+    PACL oldDacl = nullptr; PSECURITY_DESCRIPTOR sd = nullptr;
+    if (GetNamedSecurityInfoW(dir.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
+                              nullptr, nullptr, &oldDacl, nullptr, &sd) != ERROR_SUCCESS)
+        return;
+    EXPLICIT_ACCESSW ea{};
+    ea.grfAccessPermissions = GENERIC_READ | GENERIC_WRITE;
+    ea.grfAccessMode = REVOKE_ACCESS;
+    ea.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+    ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+    ea.Trustee.TrusteeType = TRUSTEE_IS_UNKNOWN;
+    ea.Trustee.ptstrName = (LPWSTR)sid;
+    PACL newDacl = nullptr;
+    if (SetEntriesInAclW(1, &ea, oldDacl, &newDacl) == ERROR_SUCCESS)
+        SetNamedSecurityInfoW((LPWSTR)dir.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
+                              nullptr, nullptr, newDacl, nullptr);
+    if (newDacl) LocalFree(newDacl);
+    if (sd) LocalFree(sd);
+}
+
 static bool SpawnDecoder(const Config& cfg, LUID luid, Spawned& out) {
     DWORD pid = GetCurrentProcessId();
     SECURITY_ATTRIBUTES sa{ sizeof(sa), nullptr, TRUE };   // inheritable
@@ -778,7 +823,8 @@ static bool SpawnDecoder(const Config& cfg, LUID luid, Spawned& out) {
     BOOL ok = FALSE;
 
     // ---- Attempt 1: AppContainer (strongest; capability model -> NO NETWORK). ----
-    PSID containerSid = MakeContainerSid();
+    PSID containerSid = MakeContainerSid(kContainerMoniker, L"Secure Wallpaper Decoder",
+                                         L"Sandboxed video decoder (no capabilities)");
     if (containerSid) {
         // The AppContainer is deny-by-default, so grant it read+execute on exactly
         // the two files it must open: its own exe image and the configured video.
@@ -1276,6 +1322,68 @@ static int RunThumbs(const std::wstring& src, const std::wstring& outdir, int co
     return rc;
 }
 
+// Run the preview extraction inside a no-network AppContainer: the untrusted
+// video is decoded exactly like playback is (read-only on the source, write only
+// to the output folder, zero capabilities -> no network, from-birth mitigations).
+// Falls back to in-process extraction only if the sandbox cannot be created.
+static int RunThumbsSandboxed(const std::wstring& src, const std::wstring& outdir, int count) {
+    PSID sid = MakeContainerSid(kThumbsMoniker, L"Secure Wallpaper Preview",
+                                L"Sandboxed preview extractor (no capabilities)");
+    if (sid) {
+        bool gotExe = GrantContainerReadOnFile(ExePath(), sid);
+        bool gotSrc = GrantContainerReadOnFile(src, sid);
+        bool gotOut = GrantContainerWriteOnDir(outdir, sid);
+        int rc = -1;
+        if (gotExe && gotSrc && gotOut) {
+            wchar_t cmd[1200];
+            _snwprintf_s(cmd, _TRUNCATE, L"\"%s\" --thumbs-worker \"%s\" \"%s\" %d",
+                         ExePath().c_str(), src.c_str(), outdir.c_str(), count);
+            DWORD64 mitig =
+                PROCESS_CREATION_MITIGATION_POLICY_DEP_ENABLE |
+                PROCESS_CREATION_MITIGATION_POLICY_FORCE_RELOCATE_IMAGES_ALWAYS_ON |
+                PROCESS_CREATION_MITIGATION_POLICY_BOTTOM_UP_ASLR_ALWAYS_ON |
+                PROCESS_CREATION_MITIGATION_POLICY_HIGH_ENTROPY_ASLR_ALWAYS_ON |
+                PROCESS_CREATION_MITIGATION_POLICY_STRICT_HANDLE_CHECKS_ALWAYS_ON |
+                PROCESS_CREATION_MITIGATION_POLICY_CONTROL_FLOW_GUARD_ALWAYS_ON |
+                PROCESS_CREATION_MITIGATION_POLICY_IMAGE_LOAD_NO_REMOTE_ALWAYS_ON |
+                PROCESS_CREATION_MITIGATION_POLICY_IMAGE_LOAD_NO_LOW_LABEL_ALWAYS_ON |
+                PROCESS_CREATION_MITIGATION_POLICY_EXTENSION_POINT_DISABLE_ALWAYS_ON;
+            DWORD childPolicy = PROCESS_CREATION_CHILD_PROCESS_RESTRICTED;
+            SECURITY_CAPABILITIES caps{}; caps.AppContainerSid = sid;   // zero capabilities -> no network
+            SIZE_T sz = 0; InitializeProcThreadAttributeList(nullptr, 3, 0, &sz);
+            std::vector<char> buf(sz, 0);
+            auto al = (LPPROC_THREAD_ATTRIBUTE_LIST)buf.data();
+            HANDLE job = MakeContainingJob();
+            PROCESS_INFORMATION pi{};
+            if (InitializeProcThreadAttributeList(al, 3, 0, &sz)) {
+                UpdateProcThreadAttribute(al, 0, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, &mitig, sizeof(mitig), nullptr, nullptr);
+                UpdateProcThreadAttribute(al, 0, PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &childPolicy, sizeof(childPolicy), nullptr, nullptr);
+                UpdateProcThreadAttribute(al, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &caps, sizeof(caps), nullptr, nullptr);
+                STARTUPINFOEXW si{}; si.StartupInfo.cb = sizeof(si); si.lpAttributeList = al;
+                DWORD flags = CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW;
+                if (CreateProcessW(ExePath().c_str(), cmd, nullptr, nullptr, FALSE, flags, nullptr, nullptr, &si.StartupInfo, &pi)) {
+                    if (job) AssignProcessToJobObject(job, pi.hProcess);
+                    ResumeThread(pi.hThread);
+                    WaitForSingleObject(pi.hProcess, 120000);
+                    DWORD code = 1; GetExitCodeProcess(pi.hProcess, &code); rc = (int)code;
+                    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+                    Log(L"thumbs worker (appcontainer) rc=%d", rc);
+                } else Log(L"thumbs AppContainer spawn failed %u", GetLastError());
+                DeleteProcThreadAttributeList(al);
+            }
+            if (job) CloseHandle(job);
+        }
+        if (gotOut) RevokeContainerWriteOnDir(outdir, sid);
+        if (gotSrc) RevokeContainerReadOnFile(src, sid);
+        if (gotExe) RevokeContainerReadOnFile(ExePath(), sid);
+        FreeSid(sid);
+        DeleteAppContainerProfile(kThumbsMoniker);
+        if (rc == 0) return 0;
+        Log(L"thumbs: sandbox unavailable/failed (rc=%d) -> extracting in-process", rc);
+    }
+    return RunThumbs(src, outdir, count);   // fallback: sandbox could not be used
+}
+
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     g_exeDir = ExeDir();
     g_logPath = g_exeDir + L"\\secure-wallpaper.log";
@@ -1283,14 +1391,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     int argc = 0; LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     bool decoder = false, doStop = false;
     DecoderArgs da; Config cliCfg; std::wstring overrideVideo; int overrideMon = INT_MIN;
-    bool thumbMode = false; std::wstring thumbSrc, thumbOut; int thumbCount = 16;
+    bool thumbMode = false, thumbWorker = false; std::wstring thumbSrc, thumbOut; int thumbCount = 16;
     for (int i = 1; i < argc; ++i) {
         std::wstring a = argv[i];
         auto next = [&](const wchar_t*& dst){ if (i+1<argc) dst = argv[++i]; };
-        if (a == L"--thumbs" && i+2 < argc) {
+        if ((a == L"--thumbs" || a == L"--thumbs-worker") && i+2 < argc) {
             thumbSrc = argv[++i]; thumbOut = argv[++i];
             if (i+1 < argc && argv[i+1][0] != L'-') thumbCount = _wtoi(argv[++i]);
-            thumbMode = true;
+            if (a == L"--thumbs-worker") thumbWorker = true; else thumbMode = true;
         }
         else if (a == L"--decoder-worker") decoder = true;
         else if (a == L"--stop") doStop = true;
@@ -1308,8 +1416,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         else if (a == L"--loop" && i+1<argc) { da.loop = (_wtoi(argv[++i]) != 0); cliCfg.loop = da.loop; }
     }
     // Preview extraction is a short-lived, no-window utility mode: do it and exit.
-    if (thumbMode) {
+    if (thumbWorker) {                 // sandboxed child: the actual decode + PNG write
+        ApplyCommonHardening(false);
         int rc = RunThumbs(thumbSrc, thumbOut, thumbCount);
+        if (argv) LocalFree(argv);
+        return rc;
+    }
+    if (thumbMode) {                   // parent: run the extraction inside an AppContainer
+        int rc = RunThumbsSandboxed(thumbSrc, thumbOut, thumbCount);
         if (argv) LocalFree(argv);
         return rc;
     }
