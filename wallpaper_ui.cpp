@@ -93,6 +93,7 @@ static int  g_hoverTile = -1;    // tile under the cursor (-1 none)
 static std::wstring g_appliedId; // library id of the currently-applied wallpaper
 static bool g_animOn = false;
 static bool g_pendingStart = false;   // deferred (re)start, fired once the old engine is gone
+static int  g_pendTicks = 0;          // safety counter for the fast-restart poll
 
 // Wider, two-column layout: a control rail on the left, the wallpaper library
 // (animated previews) on the right.
@@ -101,7 +102,7 @@ static const int LX = PAD, LW = 300;                 // left control rail
 static const int GX = 350, GW = WINW - PAD - GX;     // gallery column (x, width)
 static const int GY = 124, GB = WINH - PAD;          // gallery tiles top / bottom
 static const int TILE_GAP = 16, TILE_COLS = 2;
-static const UINT TMR_STATUS = 1, TMR_ANIM = 2;      // status poll / preview animation
+static const UINT TMR_STATUS = 1, TMR_ANIM = 2, TMR_PENDING = 3;  // status / preview anim / fast restart
 
 static const wchar_t* kEngine = L"secure-wallpaper-v2.exe";
 static const wchar_t* kMutex  = L"Local\\secure-wallpaper-v2.single-instance";
@@ -191,6 +192,7 @@ static void RunEngine(const wchar_t* args) {
 }
 static void StopEngine() {
     g_pendingStart = false;               // an explicit stop cancels any deferred start
+    if (g_main) KillTimer(g_main, TMR_PENDING);
     RunEngine(L"--stop");
     for (int i=0;i<20 && EngineRunning(); ++i) Sleep(100);
 }
@@ -200,8 +202,13 @@ static void StopEngine() {
 // never blocks on teardown and the two brokers never collide.
 static void RequestStart() {
     SaveConfig();
-    if (EngineRunning()) { RunEngine(L"--stop"); g_pendingStart = true; }
-    else { RunEngine(L""); g_pendingStart = false; }
+    if (EngineRunning()) {
+        RunEngine(L"--stop");
+        g_pendingStart = true; g_pendTicks = 0;
+        SetTimer(g_main, TMR_PENDING, 80, nullptr);   // poll fast, relaunch the instant it's gone
+    } else {
+        g_pendingStart = false; RunEngine(L"");
+    }
 }
 
 // Native file picker for a video.
@@ -524,7 +531,14 @@ static int TileHit(POINT p) {
 }
 static void SetAnim(HWND h, bool on) {
     if (on == g_animOn) return; g_animOn = on;
-    if (on) SetTimer(h, TMR_ANIM, 100, nullptr); else KillTimer(h, TMR_ANIM);
+    if (on) SetTimer(h, TMR_ANIM, 66, nullptr); else KillTimer(h, TMR_ANIM);  // ~15 fps, one tile
+}
+// Invalidate just one tile (plus room for its glow + name label).
+static void InvalidateTile(HWND h, int k) {
+    if (k < 0 || k >= (int)g_lib.size()) return;
+    RECT r = TileRect(k);
+    RECT inv{ r.left - 14, r.top - 14, r.right + 14, r.bottom + 30 };
+    InvalidateRect(h, &inv, FALSE);
 }
 
 // Pre-scale a source preview frame to the exact tile size (cover: center-crop to
@@ -629,9 +643,9 @@ static void DrawGallery(Graphics& g) {
         GraphicsPath tp; RoundRectPath(tp, tf, 11);
         g.SetClip(&tp, CombineModeIntersect);
         if (!e.fr.empty()) {
-            Bitmap* img = e.fr[(size_t)g_animIdx % e.fr.size()];
-            g.DrawImage(img, ri.left, ri.top, TileW(), TileH());   // 1:1, pre-scaled
-            if (hot) { SolidBrush dk(Color(44,8,14,26)); g.FillRectangle(&dk, tf); }
+            // Only the hovered tile animates; the rest hold a still poster frame.
+            size_t fi = hot ? ((size_t)g_animIdx % e.fr.size()) : (e.fr.size() / 2);
+            g.DrawImage(e.fr[fi], ri.left, ri.top, TileW(), TileH());   // 1:1, pre-scaled
         } else {
             SolidBrush pb(CARD); g.FillRectangle(&pb, tf);
             DrawText(g, L"preview unavailable", tf, *g_fHint, TXT_MUTE);
@@ -661,17 +675,20 @@ static void DrawGallery(Graphics& g) {
     }
 }
 
-static void Paint(HDC hdc, RECT rc, RECT dirty) {
+static void Paint(HDC hdc, RECT rc) {
     if (g_chromeDirty || !g_chrome) BuildChrome(rc.right, rc.bottom);
     if (!g_back) g_back = new Bitmap(rc.right, rc.bottom, PixelFormat32bppPARGB);
+    // Always compose a COMPLETE frame into the back buffer (chrome + every tile),
+    // then blit it; the HDC is already clipped to the update rect, so only the
+    // invalid region reaches the screen. Composing the whole frame (rather than
+    // clipping the drawing to the dirty rect) guarantees no stale/ghosted tiles
+    // when scrolling.
     Graphics g(g_back);
-    // Only repaint the invalid region (the animation invalidates just the gallery).
-    g.SetClip(Rect(dirty.left, dirty.top, dirty.right - dirty.left, dirty.bottom - dirty.top));
     g.SetSmoothingMode(SmoothingModeAntiAlias);
     g.SetTextRenderingHint(TextRenderingHintClearTypeGridFit);
     if (g_chrome) g.DrawImage(g_chrome, 0, 0);
     DrawGallery(g);
-    Graphics gs(hdc); gs.DrawImage(g_back, 0, 0);   // hdc is already clipped to the update rect
+    Graphics gs(hdc); gs.DrawImage(g_back, 0, 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -704,8 +721,6 @@ static void CreateControls() {
 }
 
 static void RefreshRunState() {
-    // deferred (re)start: launch the new engine once the previous one is gone
-    if (g_pendingStart && !EngineRunning()) { g_pendingStart = false; RunEngine(L""); }
     bool r = EngineRunning() || g_pendingStart;     // keep showing RUNNING across a switch
     if (r != g_running) { g_running = r; g_chromeDirty = true; InvalidateRect(g_main, nullptr, FALSE); }
     EnableWindow(hStart, TRUE);
@@ -724,7 +739,7 @@ static void AddTray(HWND h) {
 static void RemoveTray() { if (g_trayShown) { Shell_NotifyIconW(NIM_DELETE, &g_nid); g_trayShown = false; } }
 static void ShowPanel(HWND h) {
     RemoveTray(); ShowWindow(h, SW_SHOW); SetForegroundWindow(h);
-    SetAnim(h, !g_lib.empty());          // resume preview playback
+    g_hoverTile = -1; SetAnim(h, false);     // previews play on hover only
     InvalidateRect(h, nullptr, FALSE);
 }
 
@@ -746,19 +761,28 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         CreateControls();
         ScanLibrary();
         SetTimer(h, TMR_STATUS, 1000, nullptr);
-        SetAnim(h, !g_lib.empty());
         return 0;
     }
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: {
         PAINTSTRUCT ps; HDC hdc = BeginPaint(h, &ps);
-        RECT rc; GetClientRect(h, &rc); Paint(hdc, rc, ps.rcPaint);
+        RECT rc; GetClientRect(h, &rc); Paint(hdc, rc);
         EndPaint(h, &ps); return 0;
     }
     case WM_DRAWITEM: DrawButton((DRAWITEMSTRUCT*)l); return TRUE;
     case WM_TIMER:
         if (w == TMR_STATUS) RefreshRunState();
-        else if (w == TMR_ANIM) { ++g_animIdx; RECT gr{ GX-10, 78, WINW, GB+6 }; InvalidateRect(h, &gr, FALSE); }
+        else if (w == TMR_ANIM) {
+            if (g_hoverTile >= 0) { ++g_animIdx; InvalidateTile(h, g_hoverTile); }
+            else SetAnim(h, false);
+        }
+        else if (w == TMR_PENDING) {
+            // Relaunch the engine the instant the old one releases its mutex.
+            if (!EngineRunning()) {
+                KillTimer(h, TMR_PENDING);
+                if (g_pendingStart) { g_pendingStart = false; RunEngine(L""); RefreshRunState(); }
+            } else if (++g_pendTicks > 90) { KillTimer(h, TMR_PENDING); }   // safety (~7s)
+        }
         return 0;
     case WM_LBUTTONDOWN: {
         POINT pt{ GET_X_LPARAM(l), GET_Y_LPARAM(l) };
@@ -769,14 +793,17 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         POINT pt{ GET_X_LPARAM(l), GET_Y_LPARAM(l) };
         int k = TileHit(pt);
         if (k != g_hoverTile) {
+            int prev = g_hoverTile;
             g_hoverTile = k;
-            RECT gr{ GX-10, 78, WINW, GB+6 }; InvalidateRect(h, &gr, FALSE);
+            if (k >= 0) { g_animIdx = 0; SetAnim(h, true); }   // play only the hovered tile
+            else SetAnim(h, false);
+            InvalidateTile(h, prev); InvalidateTile(h, k);
             TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, h, 0 }; TrackMouseEvent(&tme);
         }
         return 0;
     }
     case WM_MOUSELEAVE:
-        if (g_hoverTile != -1) { g_hoverTile = -1; RECT gr{ GX-10, 78, WINW, GB+6 }; InvalidateRect(h, &gr, FALSE); }
+        if (g_hoverTile != -1) { int prev = g_hoverTile; g_hoverTile = -1; SetAnim(h, false); InvalidateTile(h, prev); }
         return 0;
     case WM_SETCURSOR:
         if (LOWORD(l) == HTCLIENT) {
@@ -810,7 +837,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                                   L"The clean copy and its preview frames will be deleted.";
                 if (MessageBoxW(h, rm.c_str(), L"Remove wallpaper", MB_YESNO|MB_ICONQUESTION) == IDYES) {
                     RemoveEntry((size_t)k);
-                    g_chromeDirty = true; SetAnim(h, !g_lib.empty());
+                    g_chromeDirty = true; g_hoverTile = -1; SetAnim(h, false);
                     InvalidateRect(h, nullptr, FALSE);
                 }
             }
@@ -818,8 +845,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_SIZE:
-        if (w == SIZE_MINIMIZED) SetAnim(h, false);
-        else SetAnim(h, !g_lib.empty());
+        if (w == SIZE_MINIMIZED) { g_hoverTile = -1; SetAnim(h, false); }
         return 0;
     case WM_COMMAND: {
         int id = LOWORD(w);
@@ -834,7 +860,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                     ScanLibrary();
                     g_chromeDirty = true;
                     g_scroll = MaxScroll();        // scroll to reveal the new tile
-                    SetAnim(h, !g_lib.empty());
+                    g_hoverTile = -1; SetAnim(h, false);
                     InvalidateRect(h, nullptr, FALSE);
                 } else {
                     MessageBoxW(h, (L"Could not add this video.\n" + g_sanMsg).c_str(),
@@ -878,7 +904,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_CLOSE:
         // X: either minimize to the tray (wallpaper keeps running, previews pause)
         // or quit fully, per the "On close" setting. Quit happens in WM_DESTROY.
-        if (g_onCloseTray) { SetAnim(h, false); ShowWindow(h, SW_HIDE); AddTray(h); return 0; }
+        if (g_onCloseTray) { g_hoverTile = -1; SetAnim(h, false); ShowWindow(h, SW_HIDE); AddTray(h); return 0; }
         DestroyWindow(h);
         return 0;
     case WM_DESTROY:

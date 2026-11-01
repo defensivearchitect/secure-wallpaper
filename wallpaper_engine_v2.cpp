@@ -1096,7 +1096,10 @@ static int BrokerMain(const Config& cfg) {
     g_running.store(false);
     SetEvent(dec.evStop);
     if (present.joinable()) present.join();
-    WaitForSingleObject(dec.pi.hProcess, 2000);
+    // Give the decoder a brief chance to exit cleanly; the job object below
+    // (kill-on-close) terminates it instantly otherwise. A short wait keeps
+    // wallpaper switching snappy instead of blocking on AppContainer teardown.
+    WaitForSingleObject(dec.pi.hProcess, 300);
 
     const float black[4] = {0,0,0,1};
     if (rtv) { ctx->ClearRenderTargetView(rtv.Get(), black); swap->Present(0,0); }
