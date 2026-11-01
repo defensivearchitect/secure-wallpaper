@@ -13,8 +13,8 @@ sandbox**. Full design notes: [THREAT_MODEL.md](THREAT_MODEL.md) (Turkish) · se
 [SECURITY.md](SECURITY.md).
 
 > ⚠️ **Honest status:** security-*focused* and sandboxed by design, but **not independently
-> audited**, **not code-signed**, and so far **tested on a single machine** (Ryzen 5 4600H +
-> AMD iGPU, Windows 11 25H2). Treat it as a careful hobby/portfolio project, not a hardened
+> audited**, **not code-signed**, and so far **tested on a single machine**
+> (one consumer PC with integrated graphics, Windows 11). Treat it as a careful hobby/portfolio project, not a hardened
 > product. Testing on other GPUs / Windows versions is very welcome — see [Known limitations](#known-limitations).
 
 ---
@@ -93,7 +93,7 @@ See [SECURITY.md](SECURITY.md) for the honest limitations.
 
 - **Not code-signed** → Windows SmartScreen will warn on other machines until a certificate is added.
 - **Tested on one machine only.** The WorkerW + D3D11 + Media Foundation chain can behave
-  differently on other GPUs (Intel/NVIDIA-only), driver versions, Windows builds, and mixed-DPI
+  differently on other GPUs, driver versions, Windows builds, and mixed-DPI
   multi-monitor setups. Reports/PRs from other hardware are welcome.
 - **No decoder-CVE awareness, no steganalysis, limited container coverage** (deep parsing for
   ISOBMFF/JPEG/PNG; WebM/MKV not parsed). Media Guard is a solid first-line tool, not an

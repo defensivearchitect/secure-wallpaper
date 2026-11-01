@@ -33,7 +33,7 @@ machine**. The detailed (Turkish) threat model is in [THREAT_MODEL.md](THREAT_MO
 
 - **Not code-signed.** SmartScreen will warn ("unknown publisher") on other machines. Needs an
   Authenticode certificate before wide distribution.
-- **Not audited; single-machine testing.** Only run on Ryzen 5 4600H + AMD iGPU, Windows 11 25H2.
+- **Not audited; single-machine testing.** Only run on a single machine (integrated GPU, Windows 11).
   The desktop-wallpaper mechanism (WorkerW) and the D3D11 / Media Foundation chain are known to
   vary across GPUs, drivers, Windows versions and mixed-DPI multi-monitor setups.
 - **No decoder-CVE knowledge base, no fuzzing-grade validation, no steganalysis.** Steganography

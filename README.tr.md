@@ -112,7 +112,7 @@ powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
 
 ## Performans
 
-Senin makinende (Ryzen 5 4600H + AMD iGPU, 1080p30 video) ölçülen:
+Tek bir makinede (tümleşik grafik, 1080p30 video) ölçülen:
 
 | Durum | CPU | GPU (video-decode) |
 |---|---|---|
@@ -120,7 +120,7 @@ Senin makinende (Ryzen 5 4600H + AMD iGPU, 1080p30 video) ölçülen:
 | Ekran bir pencereyle kaplı | **~%0.4** | **%0** |
 
 - Donanım (DXVA) H.264 çözme; kareler GPU'da kalır, CPU'ya kopyalanmaz.
-- Çözme **AMD iGPU**'da yapılır → GTX 1650 senin asıl işine tamamen boş kalır.
+- Çözme **tümleşik GPU'da** yapılır → (varsa) ayrık GPU'n asıl işine tamamen boş kalır.
 - Görsel kalite: video **yeniden kodlanmaz**, kendi çözünürlüğünde, doğru
   BT.709 renk dönüşümüyle gösterilir. Bozulma yok.
 
