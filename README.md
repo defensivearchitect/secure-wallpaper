@@ -53,12 +53,25 @@ All binaries are built with exploit-mitigation flags (CFG, DEP, high-entropy ASL
 
 ## Use
 
-1. Copy `config.example.ini` → `config.ini` and set your `video =` path.
-2. Double-click **`secure-wallpaper-ui.exe`** (or `BASLAT.bat`). Click **“+ Add wallpaper”**,
-   pick a video (it is sanitized into the library), then **click its preview** to set it as the
-   wallpaper. Opening the panel starts the wallpaper; closing it stops everything. Choose whether
-   **X** minimizes to the tray or quits under *On close (X)*. Press **Win+D** to see the desktop.
-3. To inspect/clean a downloaded file: run **`media-guard.exe`**, drag the file in.
+Build first (see **Build**); you then have the three `.exe` files in the folder.
+
+1. **Open the panel** — run `secure-wallpaper-ui.exe` (or `BASLAT.bat`).
+2. **Add a wallpaper** — click **“+ Add wallpaper”** and pick a video. It is sanitized (in the
+   sandbox) and copied into a local `library/`, and a short animated preview is built from the
+   clean copy.
+3. **Apply it** — **click a preview tile**; the wallpaper switches right away. Hover a tile to
+   preview it in motion (only the hovered one plays). Press **Win+D** to see the desktop.
+4. **Manage** — click another tile to switch; right-click a tile for *Set / Open file location / Remove*.
+
+**Good to know**
+- Opening the panel starts the wallpaper; **closing it stops everything** — no autostart, no
+  background service, nothing left behind.
+- **On close (X)** is your choice: *Minimize to tray* (keeps playing; right-click the tray icon
+  to quit) or *Quit on close*.
+- Monitor / fit / loop / power-save are set in the panel and saved to `config.ini` automatically
+  (`config.example.ini` documents every key for manual editing).
+- To **inspect or clean a downloaded file** without using it as a wallpaper, run `media-guard.exe`
+  and drag the file in (CLEAN / REVIEW / SUSPICIOUS verdict + one-click clean copy).
 
 CLI:
 ```powershell
