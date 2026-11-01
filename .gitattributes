@@ -1,0 +1,12 @@
+# Normalize line endings: LF in the repo, native on checkout.
+* text=auto
+
+# Windows-only scripts stay CRLF on checkout.
+*.bat    text eol=crlf
+*.ps1    text eol=crlf
+*.manifest text eol=crlf
+
+# Binary assets: never normalize.
+*.ico    binary
+*.png    binary
+*.mp4    binary
